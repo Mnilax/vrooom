@@ -2534,7 +2534,7 @@ impl VrooomDriver {
                 } else if list.drmFormatModifierCount >= 1 {
                     *list.pDrmFormatModifierProperties = sys::VkDrmFormatModifierPropertiesEXT {
                         drmFormatModifier: 0, // DRM_FORMAT_MOD_LINEAR
-                        drmFormatModifierPlaneCount: 1,
+                        drmFormatModifierPlaneCount: u32::from(ycbcr::ycbcr_plane_count(format as u32)),
                         drmFormatModifierTilingFeatures: props.linearTilingFeatures,
                     };
                     list.drmFormatModifierCount = 1;
@@ -2549,9 +2549,8 @@ impl VrooomDriver {
                 } else if list.drmFormatModifierCount >= 1 {
                     *list.pDrmFormatModifierProperties = sys::VkDrmFormatModifierProperties2EXT {
                         drmFormatModifier: 0, // DRM_FORMAT_MOD_LINEAR
-                        drmFormatModifierPlaneCount: 1,
-                        drmFormatModifierTilingFeatures: (props.linearTilingFeatures as u64)
-                            | sys::VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT,
+                        drmFormatModifierPlaneCount: u32::from(ycbcr::ycbcr_plane_count(format as u32)),
+                        drmFormatModifierTilingFeatures: lin64,
                     };
                     list.drmFormatModifierCount = 1;
                 }
