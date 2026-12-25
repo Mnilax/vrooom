@@ -2809,10 +2809,14 @@ impl VrooomDriver {
         #[cfg(not(target_os = "android"))]
         let supported_types = sys::VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT
             | sys::VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        if req_handle_type != 0 && (req_handle_type & supported_types) == 0 {
+            (*p_image_format_properties).imageFormatProperties = sys::VkImageFormatProperties::default();
+            return sys::VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
         walk_pnext_mut((*p_image_format_properties).pNext, |node| {
             if (*node).sType == sys::VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES {
                 let out = &mut *(node as *mut sys::VkExternalImageFormatProperties);
-                if req_handle_type == 0 || (req_handle_type & supported_types) != 0 {
+                if req_handle_type != 0 {
                     let is_ahb = req_handle_type
                         == sys::VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
                     let feats = sys::VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT
@@ -2835,8 +2839,6 @@ impl VrooomDriver {
                             supported_types
                         },
                     };
-                } else {
-                    out.externalMemoryProperties = sys::VkExternalMemoryProperties::default();
                 }
             } else if (*node).sType == sys::VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_USAGE_ANDROID {
                 let out = &mut *(node as *mut android::VkAndroidHardwareBufferUsageANDROID);

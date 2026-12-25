@@ -109,6 +109,40 @@ int main(void) {
     VkFormatProperties fmt_props = {0};
     vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_R8G8B8A8_UNORM, &fmt_props);
     assert(fmt_props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
+    // A zero handle type must leave the external output alone. Unsupported
+    // handle types must fail even when no external output was requested.
+    VkPhysicalDeviceExternalImageFormatInfo external = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+    };
+    VkPhysicalDeviceImageFormatInfo2 image_info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+        .pNext = &external,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .type = VK_IMAGE_TYPE_2D,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    VkExternalImageFormatProperties external_props = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
+    };
+    VkImageFormatProperties2 image_props = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+        .pNext = &external_props,
+    };
+    VK_CHECK(vkGetPhysicalDeviceImageFormatProperties2(pd, &image_info, &image_props));
+    assert(image_props.imageFormatProperties.maxExtent.width > 0);
+    assert(external_props.externalMemoryProperties.externalMemoryFeatures == 0);
+
+    external.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    VK_CHECK(vkGetPhysicalDeviceImageFormatProperties2(pd, &image_info, &image_props));
+    assert(external_props.externalMemoryProperties.compatibleHandleTypes & external.handleType);
+
+    image_props.pNext = NULL;
+    external.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    VkResult unsupported = vkGetPhysicalDeviceImageFormatProperties2(pd, &image_info, &image_props);
+    assert(unsupported == VK_ERROR_FORMAT_NOT_SUPPORTED);
+
+
 
     // Test Headless surface creation via loader extension dispatch
     PFN_vkCreateHeadlessSurfaceEXT pfn_create_headless =
