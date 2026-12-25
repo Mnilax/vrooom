@@ -748,3 +748,61 @@ use super::*;
             assert_eq!(resolve_dst_buf[55 * w + 55], clear_word);
         }
     }
+
+    #[test]
+    fn scaled_blit_keeps_texel_centers_across_wide_rows() {
+        const SRC: i32 = 8192;
+        const DST: i32 = 7680;
+        let mut pixels: Vec<u32> = (0..SRC)
+            .map(|x| if x % 2 == 0 { 0xff000000 } else { 0xffffffff })
+            .collect();
+        let mut output = vec![0u32; DST as usize];
+        let image = |row: &mut [u32]| {
+            let width = row.len() as u32;
+            ImageState::new_swapchain(
+                width,
+                1,
+                sys::VK_FORMAT_R8G8B8A8_UNORM,
+                width * 4,
+                row.as_mut_ptr().cast(),
+                u64::from(width * 4),
+                0,
+            )
+        };
+        let src = image(&mut pixels);
+        let dst = image(&mut output);
+
+        for (start, end) in [(0, SRC), (SRC, 0)] {
+            for filter in [sys::VK_FILTER_NEAREST, sys::VK_FILTER_LINEAR] {
+                blit_image(
+                    &src,
+                    &dst,
+                    &CmdBlitImagePayload {
+                        src_image: 0,
+                        dst_image: 0,
+                        src_mip_level: 0,
+                        src_base_layer: 0,
+                        dst_mip_level: 0,
+                        dst_base_layer: 0,
+                        layer_count: 1,
+                        filter: filter as u32,
+                        src_offsets: [[start, 0, 0], [end, 1, 1]],
+                        dst_offsets: [[0, 0, 0], [DST, 1, 1]],
+                    },
+                );
+                // A 16:15 scale repeats the same 16 source texels every 15 output pixels.
+                // Skip the exact nearest-filter tie in the middle of each period.
+                for (x, &pixel) in output.iter().enumerate() {
+                    if x % 15 == 7 && filter == sys::VK_FILTER_NEAREST {
+                        continue;
+                    }
+                    let expected = output[x % 15] & 255;
+                    let actual = pixel & 255;
+                    assert!(
+                        actual.abs_diff(expected) <= 1,
+                        "x={x}, start={start}, filter={filter}: {actual} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
