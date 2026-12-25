@@ -1000,6 +1000,7 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
             i - ((x < (i as f32)) as i32)
         }
         let swap_rb = src.format != dst.format;
+        // Map each pixel center independently: repeated f32 additions drift across wide rows.
         let inv_dx = (sx1 - sx0) / dst_span_x;
         let inv_dy = (sy1 - sy0) / dst_span_y;
         let max_sx = sw - 1;
@@ -1024,8 +1025,8 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                     if !linear {
                         let sy = fast_floor_i32(sy_f).clamp(0, max_sy) as usize;
                         let s_row = s_ptr.add(sy * s_stride) as *const u32;
-                        let mut sx_f = sx0 + ((d_min_x as f32 + 0.5) - dx0 as f32) * inv_dx;
                         for dx in d_min_x..d_max_x {
+                            let sx_f = sx0 + ((dx as f32 + 0.5) - dx0 as f32) * inv_dx;
                             let sx = fast_floor_i32(sx_f).clamp(0, max_sx) as usize;
                             let mut px = core::ptr::read_unaligned(s_row.add(sx));
                             if swap_rb {
@@ -1034,7 +1035,6 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                                     | ((px & 0x0000_00FF) << 16);
                             }
                             core::ptr::write_unaligned(d_row.add(dx as usize), px);
-                            sx_f += inv_dx;
                         }
                     } else {
                         let v = sy_f - 0.5;
@@ -1045,8 +1045,8 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                         let s_row0 = s_ptr.add(iy0 * s_stride) as *const u32;
                         let s_row1 = s_ptr.add(iy1 * s_stride) as *const u32;
                         let ify = 256 - fy;
-                        let mut u = sx0 + ((d_min_x as f32 + 0.5) - dx0 as f32) * inv_dx - 0.5;
                         for dx in d_min_x..d_max_x {
+                            let u = sx0 + ((dx as f32 + 0.5) - dx0 as f32) * inv_dx - 0.5;
                             let x0_i = fast_floor_i32(u);
                             let fx = ((u - x0_i as f32).clamp(0.0, 1.0) * 256.0 + 0.5) as u32;
                             let ifx = 256 - fx;
@@ -1086,7 +1086,6 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                                     | ((px & 0x0000_00FF) << 16);
                             }
                             core::ptr::write_unaligned(d_row.add(dx as usize), px);
-                            u += inv_dx;
                         }
                     }
                 }
