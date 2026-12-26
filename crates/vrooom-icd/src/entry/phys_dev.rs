@@ -1418,6 +1418,7 @@ pub(crate) fn compute_format_properties(format: sys::VkFormat) -> sys::VkFormatP
 
     if is_supported_depth_stencil_format(format) {
         let mut flags = sys::VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+            | sys::VK_FORMAT_FEATURE_BLIT_DST_BIT
             | sys::VK_FORMAT_FEATURE_BLIT_SRC_BIT
             | sys::VK_FORMAT_FEATURE_TRANSFER_SRC_BIT
             | sys::VK_FORMAT_FEATURE_TRANSFER_DST_BIT;

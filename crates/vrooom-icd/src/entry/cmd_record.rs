@@ -2426,6 +2426,7 @@ impl VrooomDriver {
                     dst_base_layer: r.dstSubresource.baseArrayLayer,
                     layer_count: r.srcSubresource.layerCount.min(r.dstSubresource.layerCount),
                     filter: filter as u32,
+                    aspect_mask: r.srcSubresource.aspectMask,
                     src_offsets: [
                         [r.srcOffsets[0].x, r.srcOffsets[0].y, r.srcOffsets[0].z],
                         [r.srcOffsets[1].x, r.srcOffsets[1].y, r.srcOffsets[1].z],
@@ -2467,6 +2468,7 @@ impl VrooomDriver {
                     dst_base_layer: r.dstSubresource.baseArrayLayer,
                     layer_count: r.srcSubresource.layerCount.min(r.dstSubresource.layerCount),
                     filter: info.filter as u32,
+                    aspect_mask: r.srcSubresource.aspectMask,
                     src_offsets: [
                         [r.srcOffsets[0].x, r.srcOffsets[0].y, r.srcOffsets[0].z],
                         [r.srcOffsets[1].x, r.srcOffsets[1].y, r.srcOffsets[1].z],

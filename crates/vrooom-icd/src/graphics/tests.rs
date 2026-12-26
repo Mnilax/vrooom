@@ -750,6 +750,63 @@ use super::*;
     }
 
     #[test]
+    fn blit_preserves_the_unselected_depth_stencil_aspect() {
+        for (format, bytes, stencil) in [
+            (sys::VK_FORMAT_D16_UNORM_S8_UINT, 4, 2),
+            (sys::VK_FORMAT_D24_UNORM_S8_UINT, 4, 3),
+            (sys::VK_FORMAT_D32_SFLOAT_S8_UINT, 8, 4),
+        ] {
+            let image = |data: &mut [u8]| {
+                let mut info: sys::VkImageCreateInfo = unsafe { core::mem::zeroed() };
+                info.imageType = sys::VK_IMAGE_TYPE_2D;
+                info.format = format;
+                info.extent = sys::VkExtent3D {
+                    width: (data.len() / bytes) as u32,
+                    height: 1,
+                    depth: 1,
+                };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = sys::VK_SAMPLE_COUNT_1_BIT;
+                let mut img = ImageState::new(&info);
+                assert_eq!(img.bpp as usize, bytes);
+                img.bound_ptr = data.as_mut_ptr();
+                img.bound_size = data.len() as u64;
+                img
+            };
+            let mut input = vec![0x31; bytes];
+            input.extend(vec![0x42; bytes]);
+            let src = image(&mut input);
+            for width in [2, 4] {
+                for aspect in [sys::VK_IMAGE_ASPECT_DEPTH_BIT, sys::VK_IMAGE_ASPECT_STENCIL_BIT] {
+                    let mut output = vec![0x77; width * bytes];
+                    let dst = image(&mut output);
+                    let region = CmdBlitImagePayload {
+                        src_image: 0,
+                        dst_image: 0,
+                        src_mip_level: 0,
+                        src_base_layer: 0,
+                        dst_mip_level: 0,
+                        dst_base_layer: 0,
+                        layer_count: 1,
+                        filter: sys::VK_FILTER_NEAREST as u32,
+                        aspect_mask: aspect,
+                        src_offsets: [[0, 0, 0], [2, 1, 1]],
+                        dst_offsets: [[0, 0, 0], [width as i32, 1, 1]],
+                    };
+                    blit_image(&src, &dst, &region);
+                    for (x, pixel) in output.chunks_exact(bytes).enumerate() {
+                        let value = if x < width / 2 { 0x31 } else { 0x42 };
+                        let depth = aspect == sys::VK_IMAGE_ASPECT_DEPTH_BIT;
+                        assert_eq!(pixel[..stencil], vec![if depth { value } else { 0x77 }; stencil]);
+                        assert_eq!(pixel[stencil], if depth { 0x77 } else { value });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn scaled_blit_keeps_texel_centers_across_wide_rows() {
         const SRC: i32 = 8192;
         const DST: i32 = 7680;
@@ -786,6 +843,7 @@ use super::*;
                         dst_base_layer: 0,
                         layer_count: 1,
                         filter: filter as u32,
+                        aspect_mask: sys::VK_IMAGE_ASPECT_COLOR_BIT,
                         src_offsets: [[start, 0, 0], [end, 1, 1]],
                         dst_offsets: [[0, 0, 0], [DST, 1, 1]],
                     },

@@ -1021,7 +1021,13 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
     let dst_dy = dy1 as i64 - dy0 as i64;
     let exact_1to1_x = src_dx == dst_dx && dst_dx > 0;
     let exact_1to1_y = src_dy.abs() == dst_dy.abs() && dst_dy != 0;
-    let same_fmt_exact = src.format == dst.format;
+    // A depth/stencil blit uses matching formats, aspects and nearest filtering.
+    let depth_stencil = p.aspect_mask & (sys::VK_IMAGE_ASPECT_DEPTH_BIT | sys::VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    let (start, count) = image_aspect_byte_slice(src.format, p.aspect_mask, src.bpp as usize);
+    if depth_stencil && (src.format != dst.format || src.bpp != dst.bpp || start + count > src.bpp as usize) {
+        return;
+    }
+    let same_fmt_exact = src.format == dst.format && count == src.bpp as usize;
     let swap_rb_exact = ((is_rgba8(src.format) && is_bgra8(dst.format))
         || (is_bgra8(src.format) && is_rgba8(dst.format)))
         && is_srgb(src.format) == is_srgb(dst.format);
@@ -1379,6 +1385,13 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
         let s_base = src.subresource_offset(src_mip, p.src_base_layer + l) as usize;
         let d_base = dst.subresource_offset(dst_mip, p.dst_base_layer + l) as usize;
 
+        let source_offset = |cx: usize, cy: usize, cz: usize| {
+            let z = cz.checked_mul(s_slice_stride)?;
+            let y = cy.checked_mul(s_stride)?;
+            let x = cx.checked_mul(src.bpp as usize)?;
+            let off = s_base.checked_add(z)?.checked_add(y)?.checked_add(x)?;
+            (off.checked_add(src.bpp as usize)? <= src.bound_size as usize).then_some(off)
+        };
         let read_src = |ix: i32, iy: i32, iz: i32| -> [f32; 4] {
             let cx = ix.clamp(0, sw - 1) as usize;
             let cy = iy.clamp(0, sh - 1) as usize;
@@ -1414,15 +1427,8 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                 }
                 return [0.0, 0.0, 0.0, 1.0];
             }
-            let off = cz
-                .checked_mul(s_slice_stride)
-                .and_then(|z| cy.checked_mul(s_stride).and_then(|y| z.checked_add(y)))
-                .and_then(|zy| cx.checked_mul(src.bpp as usize).and_then(|x| zy.checked_add(x)))
-                .and_then(|zyx| s_base.checked_add(zyx));
-            if let Some(off) = off {
-                if off.checked_add(src.bpp as usize).is_some_and(|end| end <= src.bound_size as usize) {
-                    return read_color_pixel(unsafe { src.bound_ptr.add(off) }, src.format);
-                }
+            if let Some(off) = source_offset(cx, cy, cz) {
+                return read_color_pixel(unsafe { src.bound_ptr.add(off) }, src.format);
             }
             [0.0, 0.0, 0.0, 1.0]
         };
@@ -1447,6 +1453,29 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                     let tx = ((dx as f32 + 0.5) - dx0 as f32) / dst_span_x;
                     let sx_f = sx0 + tx * (sx1 - sx0);
 
+                    let Some(d_off) = (dy as usize)
+                        .checked_mul(d_stride)
+                        .and_then(|y| (dx as usize).checked_mul(dst.bpp as usize)?.checked_add(y))
+                        .and_then(|yx| d_slice_off.checked_add(yx))
+                        .filter(|off| off.checked_add(dst.bpp as usize).is_some_and(|end| end <= dst.bound_size as usize))
+                    else {
+                        continue;
+                    };
+                    if depth_stencil {
+                        let x = (sx_f.floor() as i32).clamp(0, sw - 1) as usize;
+                        let y = (sy_f.floor() as i32).clamp(0, sh - 1) as usize;
+                        let z = (sz_f.floor() as i32).clamp(0, sd - 1) as usize;
+                        if let Some(off) = source_offset(x, y, z) {
+                            unsafe {
+                                core::ptr::copy(
+                                    src.bound_ptr.add(off + start),
+                                    dst.bound_ptr.add(d_off + start),
+                                    count,
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     let rgba = if !linear {
                         read_src(sx_f.floor() as i32, sy_f.floor() as i32, sz_f.floor() as i32)
                     } else {
@@ -1493,23 +1522,8 @@ pub fn blit_image(src: &ImageState, dst: &ImageState, p: &CmdBlitImagePayload) {
                         }
                     };
 
-                    if let Some(d_off) = (dy as usize)
-                        .checked_mul(d_stride)
-                        .and_then(|y| {
-                            (dx as usize)
-                                .checked_mul(dst.bpp as usize)
-                                .and_then(|x| y.checked_add(x))
-                        })
-                        .and_then(|yx| d_slice_off.checked_add(yx))
-                    {
-                        if d_off
-                            .checked_add(dst.bpp as usize)
-                            .is_some_and(|end| end <= dst.bound_size as usize)
-                        {
-                            let out_rgba = clamp_int_for_blit(dst.format, rgba);
-                            write_color_pixel(unsafe { dst.bound_ptr.add(d_off) }, dst.format, out_rgba);
-                        }
-                    }
+                    let out_rgba = clamp_int_for_blit(dst.format, rgba);
+                    write_color_pixel(unsafe { dst.bound_ptr.add(d_off) }, dst.format, out_rgba);
                 }
             }
         }
