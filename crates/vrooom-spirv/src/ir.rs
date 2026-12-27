@@ -337,7 +337,7 @@ fn f32_to_f16_bits(v: f32) -> u16 {
     if unbiased > 15 {
         return sign | 0x7C00;
     }
-    if unbiased < -24 {
+    if unbiased < -25 {
         return sign;
     }
     if unbiased < -14 {
@@ -3882,6 +3882,37 @@ mod tests {
         assert_eq!(default.entry_points[0].local_size, [8, 4, 1]);
         let changed = SpirvModule::from_words_with_spec(&w, &HashMap::from([(0, 64)])).unwrap();
         assert_eq!(changed.entry_points[0].local_size, [32, 4, 1]);
+    }
+
+    #[test]
+    fn specialization_fconvert_rounds_at_the_smallest_half_subnormal() {
+        let mut w = base_header(5);
+        w.extend(mk_inst(Op::Decorate, &[3, Decoration::SpecId as u32, 0]));
+        w.extend(mk_inst(Op::TypeFloat, &[1, 32]));
+        w.extend(mk_inst(Op::TypeFloat, &[2, 16]));
+        w.extend(mk_inst(Op::SpecConstant, &[1, 3, 0]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[2, 4, Op::FConvert as u32, 3]));
+
+        // The midpoint between zero and the smallest half subnormal is 2^-25.
+        for (input, expected) in [
+            (0x32ff_ffff, 0),
+            (0x3300_0000, 0),
+            (0x3300_0001, 1),
+            (0x337f_ffff, 1),
+            (0x3380_0000, 1),
+            (0x33c0_0000, 2),
+        ] {
+            for sign in [0, 0x8000_0000u32] {
+                let bits = input | sign;
+                let spec = HashMap::from([(0, u64::from(bits))]);
+                let m = SpirvModule::from_words_with_spec(&w, &spec).unwrap();
+                assert_eq!(
+                    m.const_as_u32(4),
+                    Some(expected | (sign >> 16)),
+                    "{bits:#x}"
+                );
+            }
+        }
     }
 
     #[test]
