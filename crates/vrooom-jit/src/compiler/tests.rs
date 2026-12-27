@@ -4888,6 +4888,70 @@ fn v5_1_v5_2_v5_11_variable_subgroup_do_while_fuel_and_depth16() {
 }
 
 #[test]
+fn f16_products_round_before_widening() {
+    // Each dot product has only one nonzero term, so accumulation order cannot
+    // affect rounding. Exercise ties in both directions and overflow at 65520.
+    let spv = compile_glsl(
+        "comp",
+        r#"
+        #version 450
+        #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+        #extension GL_EXT_spirv_intrinsics : require
+        spirv_execution_mode(capabilities = [4467], 4462, 16); // RoundingModeRTE
+        layout(local_size_x = 64) in;
+        layout(std430, binding = 0) writeonly buffer Data { vec4 results[]; };
+        void main() {
+            uint i = gl_LocalInvocationIndex;
+            int x = i % 32u == 31u ? 21840 : 682 + int(i % 32u);
+            float16_t a = float16_t(i < 32u ? x : -x);
+            float16_t b = float16_t(3);
+            f16vec2 v = f16vec2(a, 0.0hf);
+            f16vec2 w = f16vec2(b, 0.0hf);
+            f16mat2 m = f16mat2(v, f16vec2(0.0hf, 1.0hf));
+            f16mat2 n = f16mat2(w, f16vec2(0.0hf, 1.0hf));
+            precise f16mat2 scaled = m * b;
+            precise f16mat2 outer = outerProduct(v, w);
+            precise f16mat2 mm = m * n;
+            precise f16vec2 mv = m * w;
+            precise f16vec2 vm = v * n;
+            precise float16_t d = dot(v, w);
+            results[2 * i] = vec4(scaled[0][0], outer[0][0], mm[0][0], mv.x);
+            results[2 * i + 1] = vec4(vm.x, d, a * b, (mat2(m) * float(b))[0][0]);
+        }"#,
+    );
+    let cs = compile_compute_shader(&spv, "main").unwrap();
+    let mut desc = Box::new(DescriptorTable::default());
+    for wave_width in [4, 16, 64] {
+        let mut results = [[0.0f32; 8]; 64];
+        desc.buffers[0][0] = DescriptorBufferBinding {
+            ptr: results.as_mut_ptr().cast(),
+            size: std::mem::size_of_val(&results) as u64,
+        };
+        let mask = (u64::MAX >> (64 - wave_width)) & !1;
+        let mut ctx = ComputeWaveContext {
+            wave_width,
+            exec_mask: mask,
+            local_size: cs.local_size,
+            num_workgroups: [1; 3],
+            descriptors: &*desc,
+            ..unsafe { core::mem::zeroed() }
+        };
+        assert_eq!(unsafe { (cs.entry_fn)(&mut ctx) }, 0);
+        for (i, actual) in results.iter().enumerate() {
+            let mut expected = [0.0; 8];
+            if mask & (1 << i) != 0 {
+                let x = if i % 32 == 31 { 21840 } else { 682 + i % 32 };
+                let product = x as f32 * if i < 32 { 3.0 } else { -3.0 };
+                let half = crate::f16_to_f32_bits(crate::f32_to_f16_bits(product));
+                expected = [half; 8];
+                expected[7] = product; // FP32 matrix control
+            }
+            assert_eq!(*actual, expected, "wave {wave_width}, lane {i}");
+        }
+    }
+}
+
+#[test]
 fn v5_4_float_controls_rte_f16_fma() {
     // V5-4 regression: RoundingModeRTE 16 (without SignedZeroInfNanPreserve) must enable
     // uses_float_controls and round intermediate FP16 FMA/add results to FP16.

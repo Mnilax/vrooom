@@ -557,6 +557,7 @@ impl<'a> WaveLowerer<'a> {
         match self.spv.types.get(&ty_id) {
             Some(SpirvType::Float { width }) => Some(*width),
             Some(SpirvType::Vector { elem_ty, .. }) => self.float_scalar_width(*elem_ty),
+            Some(SpirvType::Matrix { col_ty, .. }) => self.float_scalar_width(*col_ty),
             _ => None,
         }
     }
@@ -2918,7 +2919,8 @@ impl<'a> WaveLowerer<'a> {
                     }
                     out.push(acc);
                 }
-                self.define_ssa(rid, rt, SimdVal::Vector(out));
+                let r = self.maybe_round_f16(SimdVal::Vector(out), rt);
+                self.define_ssa(rid, rt, r);
                 Ok(())
             }
             Op::VectorTimesMatrix => {
@@ -2940,7 +2942,8 @@ impl<'a> WaveLowerer<'a> {
                     }
                     out.push(acc);
                 }
-                self.define_ssa(rid, rt, SimdVal::Vector(out));
+                let r = self.maybe_round_f16(SimdVal::Vector(out), rt);
+                self.define_ssa(rid, rt, r);
                 Ok(())
             }
             Op::MatrixTimesMatrix => {
@@ -2978,7 +2981,8 @@ impl<'a> WaveLowerer<'a> {
                         out.push(acc);
                     }
                 }
-                self.define_ssa(rid, rt, SimdVal::Vector(out));
+                let r = self.maybe_round_f16(SimdVal::Vector(out), rt);
+                self.define_ssa(rid, rt, r);
                 Ok(())
             }
             Op::Transpose => {
@@ -3080,7 +3084,8 @@ impl<'a> WaveLowerer<'a> {
                 for (&x, &y) in a[1..].iter().zip(b[1..].iter()) {
                     acc = self.fb.ins().fma(x, y, acc);
                 }
-                self.define_ssa(rid, rt, SimdVal::Scalar(acc));
+                let r = self.maybe_round_f16(SimdVal::Scalar(acc), rt);
+                self.define_ssa(rid, rt, r);
                 Ok(())
             }
 
