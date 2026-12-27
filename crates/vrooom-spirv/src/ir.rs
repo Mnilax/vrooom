@@ -1880,6 +1880,25 @@ impl SpirvModule {
                 Some(SpirvConst::Bool(self.const_as_i64(args[0])? >= self.const_as_i64(args[1])?))
             }
             Op::Select if args.len() >= 3 => {
+                if let Some(SpirvConst::Composite { constituents: mask, .. }) = self.consts.get(&args[0]) {
+                    let SpirvType::Vector { count, .. } = self.types.get(&res_ty)? else {
+                        return None;
+                    };
+                    if mask.len() != *count as usize || mask.len() > 4 {
+                        return None;
+                    }
+                    let mut constituents = Vec::with_capacity(mask.len());
+                    for (i, &id) in mask.iter().enumerate() {
+                        let take_true = id != 0 && self.const_as_u64(id)? != 0;
+                        let chosen = if take_true { args[1] } else { args[2] };
+                        constituents.push(match self.consts.get(&chosen)? {
+                            SpirvConst::Composite { constituents, .. } => *constituents.get(i)?,
+                            SpirvConst::Null { .. } | SpirvConst::Undef { .. } => 0,
+                            _ => return None,
+                        });
+                    }
+                    return Some(SpirvConst::Composite { ty_id: res_ty, constituents });
+                }
                 let cond = self.const_as_u64(args[0])? != 0;
                 let chosen = if cond { args[1] } else { args[2] };
                 self.consts.get(&chosen).cloned()
@@ -2470,6 +2489,58 @@ mod tests {
 
     fn base_header(bound: u32) -> Vec<u32> {
         vec![crate::SPIRV_MAGIC, 0x0001_0600, 0, bound, 0]
+    }
+
+    #[test]
+    fn specialization_select_handles_null_lanes_and_scalar_conditions() {
+        let mut w = base_header(13);
+        w.extend(mk_inst(Op::TypeBool, &[1]));
+        w.extend(mk_inst(Op::TypeInt, &[2, 32, 0]));
+        w.extend(mk_inst(Op::TypeVector, &[3, 1, 2]));
+        w.extend(mk_inst(Op::TypeVector, &[4, 2, 2]));
+        w.extend(mk_inst(Op::SpecConstantTrue, &[1, 5]));
+        w.extend(mk_inst(Op::ConstantFalse, &[1, 6]));
+        w.extend(mk_inst(Op::SpecConstantComposite, &[3, 7, 5, 6]));
+        w.extend(mk_inst(Op::Constant, &[2, 8, 42]));
+        w.extend(mk_inst(Op::ConstantComposite, &[4, 9, 8, 8]));
+        w.extend(mk_inst(Op::ConstantNull, &[4, 10]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[4, 11, Op::Select as u32, 7, 10, 9]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[4, 12, Op::Select as u32, 5, 9, 10]));
+
+        let module = SpirvModule::from_words(&w).unwrap();
+        for (id, expected) in [(11, [0, 8]), (12, [8, 8])] {
+            let SpirvConst::Composite { constituents, .. } = &module.consts[&id] else {
+                panic!("expected a vector");
+            };
+            assert_eq!(constituents.as_slice(), expected);
+        }
+    }
+
+    #[test]
+    fn vector_select_specializes_each_workgroup_dimension() {
+        let mut w = base_header(18);
+        w.extend(mk_inst(Op::EntryPoint, &[5, 1, 0x6e69616d, 0]));
+        w.extend(mk_inst(Op::ExecutionModeId, &[1, ExecutionMode::LocalSizeId as u32, 2, 17, 3]));
+        w.extend(mk_inst(Op::Decorate, &[4, Decoration::SpecId as u32, 0]));
+        w.extend(mk_inst(Op::TypeBool, &[7]));
+        w.extend(mk_inst(Op::TypeInt, &[8, 32, 0]));
+        w.extend(mk_inst(Op::TypeVector, &[9, 7, 2]));
+        w.extend(mk_inst(Op::TypeVector, &[10, 8, 2]));
+        w.extend(mk_inst(Op::Constant, &[8, 3, 1]));
+        w.extend(mk_inst(Op::Constant, &[8, 11, 4]));
+        w.extend(mk_inst(Op::ConstantFalse, &[7, 12]));
+        w.extend(mk_inst(Op::SpecConstantTrue, &[7, 4]));
+        w.extend(mk_inst(Op::SpecConstantComposite, &[9, 13, 4, 12]));
+        w.extend(mk_inst(Op::ConstantComposite, &[10, 14, 11, 3]));
+        w.extend(mk_inst(Op::ConstantComposite, &[10, 15, 3, 11]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[10, 16, Op::Select as u32, 13, 14, 15]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[8, 2, Op::CompositeExtract as u32, 16, 0]));
+        w.extend(mk_inst(Op::SpecConstantOp, &[8, 17, Op::CompositeExtract as u32, 16, 1]));
+
+        let default = SpirvModule::from_words(&w).unwrap();
+        assert_eq!(default.entry_points[0].local_size, [4, 4, 1]);
+        let changed = SpirvModule::from_words_with_spec(&w, &HashMap::from([(0, 0)])).unwrap();
+        assert_eq!(changed.entry_points[0].local_size, [1, 4, 1]);
     }
 
     #[test]
