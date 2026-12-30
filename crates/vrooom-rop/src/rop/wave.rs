@@ -2601,7 +2601,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod snorm_masked_channel_tests {
+mod masked_channel_tests {
     use super::super::msaa_resolve::{apply_rop_pixel_generic, write_rt_attachment_msaa4_generic};
     use super::*;
 
@@ -2778,6 +2778,42 @@ mod snorm_masked_channel_tests {
             ("blend one/zero", Some(blend_pass_through(write_mask))),
             ("blend src-alpha-over", Some(alpha_over)),
         ]
+    }
+
+    #[test]
+    fn masked_half_channels_keep_signaling_nan_bits() {
+        fn check<const FMT: u32>(channels: usize) {
+            let initial = [0x7c01u16, 0xfd55, 0x7dff, 0xfc02];
+            let bytes: Vec<_> = initial[..channels]
+                .iter()
+                .flat_map(|x| x.to_ne_bytes())
+                .collect();
+            for mask in 0..(1 << channels) {
+                let mut bytes = bytes.clone();
+                let mut expected = bytes.clone();
+                for (i, &v) in SRC.iter().take(channels).enumerate() {
+                    if mask & (1 << i) != 0 {
+                        bytes[2 * i..2 * i + 2].fill(0);
+                        expected[2 * i..2 * i + 2]
+                            .copy_from_slice(&vrooom_vk::f32_to_f16_bits(v).to_ne_bytes());
+                    }
+                }
+                for blend in [None, Some(blend_pass_through(mask))] {
+                    let got = if let Some(state) = blend {
+                        run::<FMT, MODE_GENERIC_BLEND>(&bytes, SRC, state, mask)
+                    } else {
+                        run::<FMT, MODE_OPAQUE_MASKED>(&bytes, SRC, unblended(mask), mask)
+                    };
+                    assert_eq!(got, expected, "specialized format {FMT}, mask {mask}");
+                    let mut generic = bytes.clone();
+                    unsafe { run_generic(FMT, generic.as_mut_ptr(), blend, mask) };
+                    assert_eq!(generic, expected, "generic format {FMT}, mask {mask}");
+                }
+            }
+        }
+        check::<{ sys::VK_FORMAT_R16_SFLOAT }>(1);
+        check::<{ sys::VK_FORMAT_R16G16_SFLOAT }>(2);
+        check::<{ sys::VK_FORMAT_R16G16B16A16_SFLOAT }>(4);
     }
 
     fn unblended(write_mask: u32) -> ColorBlendState {
