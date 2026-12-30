@@ -138,9 +138,11 @@ pub(super) fn encode_e5b9g9r9(r: f32, g: f32, b: f32) -> u32 {
         exp_s += 1;
         denom = f32::from_bits(((exp_s + 103) as u32) << 23);
     }
-    let rm = ((rc / denom + 0.5).floor() as u32).min(511);
-    let gm = ((gc / denom + 0.5).floor() as u32).min(511);
-    let bm = ((bc / denom + 0.5).floor() as u32).min(511);
+    // Adding 0.5 in f32 rounds the predecessor of 0.5 up to 1.0.
+    // All channels are nonnegative, so round() also gives the required upward ties.
+    let rm = ((rc / denom).round() as u32).min(511);
+    let gm = ((gc / denom).round() as u32).min(511);
+    let bm = ((bc / denom).round() as u32).min(511);
     ((exp_s as u32) << 27) | (bm << 18) | (gm << 9) | rm
 }
 
@@ -2518,6 +2520,31 @@ pub(super) unsafe fn sample_rgba8_srgb_prepared<const BGRA: bool>(
 #[cfg(test)]
 mod tests {
     use super::encode_ufloat_n;
+
+    #[test]
+    fn shared_exponent_rounds_each_channel_at_the_half_step() {
+        for exponent in 0..=31 {
+            let step = 2.0_f32.powi(exponent - 24);
+            let half = step * 0.5;
+            let below = f32::from_bits(half.to_bits() - 1);
+            let above = f32::from_bits(half.to_bits() + 1);
+            for value in [below, half, above] {
+                let expected = (f64::from(value) / f64::from(step) + 0.5).floor() as u32;
+                let mut rgb = [256.0 * step, value, value];
+                let mut mantissas = [256, expected, expected];
+                for _ in 0..3 {
+                    let packed = super::encode_e5b9g9r9(rgb[0], rgb[1], rgb[2]);
+                    assert_eq!(packed >> 27, exponent as u32);
+                    assert_eq!(
+                        [packed & 511, (packed >> 9) & 511, (packed >> 18) & 511],
+                        mantissas
+                    );
+                    rgb.rotate_left(1);
+                    mantissas.rotate_left(1);
+                }
+            }
+        }
+    }
 
     #[test]
     fn border_color_4444_opaque_black_custom_and_swizzle() {
