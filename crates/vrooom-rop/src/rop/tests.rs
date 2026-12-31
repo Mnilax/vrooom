@@ -2629,10 +2629,11 @@ fn b10g11r11_masked_write_preserves_non_canonical_nan_payloads() {
             "dyn masked mask={write_mask:#x}"
         );
 
-        // 2. Full wave, tile, & generic ROP paths (both unblended and ONE/ZERO blended).
-        for (blend_enable, init_word, expected) in [
-            (false, nan_word, expected_unblended),
-            (true, init_blended, expected_blended),
+        // A logic op disables blending but passes floating-point colors through the write mask.
+        for (blend_enable, logic, init_word, expected) in [
+            (false, false, nan_word, expected_unblended),
+            (true, false, init_blended, expected_blended),
+            (true, true, nan_word, expected_unblended),
         ] {
             let blend = ColorBlendState {
                 enable: blend_enable,
@@ -2663,7 +2664,7 @@ fn b10g11r11_masked_write_preserves_non_canonical_nan_payloads() {
                 layer_stride: 0,
                 layer_count: 1,
             };
-            let rt_fn = resolve_rt_wave_fn(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, false);
+            let rt_fn = resolve_rt_wave_fn(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, logic);
             unsafe {
                 rt_fn(
                     &att,
@@ -2675,16 +2676,16 @@ fn b10g11r11_masked_write_preserves_non_canonical_nan_payloads() {
                     core::ptr::null(),
                     &blend,
                     [0.0; 4],
-                    0,
+                    sys::VK_LOGIC_OP_CLEAR,
                 );
             }
             assert_eq!(
                 fb_wave[0], expected,
-                "wave mask={write_mask:#x} blend={blend_enable}"
+                "wave mask={write_mask:#x} blend={blend_enable} logic={logic}"
             );
 
             let mut tile_buf = TileU32([init_word; 64]);
-            let tile_fn = resolve_rt_tile_fn(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, false)
+            let tile_fn = resolve_rt_tile_fn(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, logic)
                 .expect("b10g11r11 tile fn");
             unsafe {
                 tile_fn(
@@ -2700,16 +2701,16 @@ fn b10g11r11_masked_write_preserves_non_canonical_nan_payloads() {
                     core::ptr::null(),
                     &blend,
                     [0.0; 4],
-                    0,
+                    sys::VK_LOGIC_OP_CLEAR,
                 );
             }
             assert_eq!(
                 tile_buf.0[0], expected,
-                "tile mask={write_mask:#x} blend={blend_enable}"
+                "tile mask={write_mask:#x} blend={blend_enable} logic={logic}"
             );
 
             let mut fb_gen = [init_word; 4];
-            let mode = classify_rop_mode(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, false);
+            let mode = classify_rop_mode(sys::VK_FORMAT_B10G11R11_UFLOAT_PACK32, &blend, logic);
             unsafe {
                 apply_rop_pixel_generic(
                     fb_gen.as_mut_ptr().cast(),
@@ -2719,12 +2720,12 @@ fn b10g11r11_masked_write_preserves_non_canonical_nan_payloads() {
                     [0.0; 4],
                     &blend,
                     [0.0; 4],
-                    0,
+                    sys::VK_LOGIC_OP_CLEAR,
                 );
             }
             assert_eq!(
                 fb_gen[0], expected,
-                "generic mask={write_mask:#x} blend={blend_enable}"
+                "generic mask={write_mask:#x} blend={blend_enable} logic={logic}"
             );
         }
     }

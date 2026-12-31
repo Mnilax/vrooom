@@ -3295,6 +3295,8 @@ mod masked_channel_tests {
                     unsafe { run_generic(FMT, generic.as_mut_ptr(), blend, mask) };
                     assert_eq!(generic, expected, "generic format {FMT}, mask {mask}");
                 }
+                let got = run::<FMT, MODE_LOGIC_OP>(&bytes, SRC, unblended(mask), mask);
+                assert_eq!(got, expected, "logic op format {FMT}, mask {mask}");
             }
         }
         check::<{ sys::VK_FORMAT_R16_SFLOAT }>(1);
