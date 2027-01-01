@@ -1657,6 +1657,43 @@ pub unsafe fn resolve_tile_msaa4_to_dst(
     }
 }
 
+// A finite f32 average can overflow while summing the samples. Accumulate
+// only full-width float formats in f64, including tiny values that would
+// underflow if each sample were scaled down before addition.
+#[inline]
+unsafe fn average_color_samples(
+    ptr: *const u8,
+    stride: usize,
+    format: sys::VkFormat,
+    count: usize,
+    inv_n: f32,
+) -> [f32; 4] {
+    if matches!(
+        format,
+        sys::VK_FORMAT_R32_SFLOAT
+            | sys::VK_FORMAT_R32G32_SFLOAT
+            | sys::VK_FORMAT_R32G32B32A32_SFLOAT
+    ) {
+        let mut sum = [0.0f64; 4];
+        for s in 0..count {
+            let c = read_color_pixel_fast(ptr.add(s * stride), format);
+            for i in 0..4 {
+                sum[i] += f64::from(c[i]);
+            }
+        }
+        return sum.map(|v| (v * f64::from(inv_n)) as f32);
+    }
+
+    let mut sum = [0.0f32; 4];
+    for s in 0..count {
+        let c = read_color_pixel_fast(ptr.add(s * stride), format);
+        for i in 0..4 {
+            sum[i] += c[i];
+        }
+    }
+    sum.map(|v| v * inv_n)
+}
+
 /// Resolve a 4× MSAA color attachment (`src`) into a 1× color attachment (`dst`) over `area`.
 ///
 /// Exploits both `FastClearPlane` (untouched cleared 8×8 tiles fill `dst` directly with zero MSAA
@@ -1981,24 +2018,9 @@ pub unsafe fn resolve_color_attachment_msaa4(
                 write_color_pixel_fast(d_ptr, dst.format, c);
                 continue;
             }
-            let mut sum = [0.0f32; 4];
-            for s in 0..n_samp {
-                let c = read_color_pixel_fast(src.ptr.add(s * src_s_stride + s_off), src.format);
-                sum[0] += c[0];
-                sum[1] += c[1];
-                sum[2] += c[2];
-                sum[3] += c[3];
-            }
-            write_color_pixel_fast(
-                d_ptr,
-                dst.format,
-                [
-                    sum[0] * inv_n,
-                    sum[1] * inv_n,
-                    sum[2] * inv_n,
-                    sum[3] * inv_n,
-                ],
-            );
+            let color =
+                average_color_samples(src.ptr.add(s_off), src_s_stride, src.format, n_samp, inv_n);
+            write_color_pixel_fast(d_ptr, dst.format, color);
         }
     }
 }
@@ -2106,25 +2128,14 @@ pub unsafe fn resolve_image_region_msaa4(
         for x in 0..width {
             let s_off = (src_y0 + row) * src_stride + (src_x0 + x) * src_bpp;
             let d_ptr = dst_ptr.add((dst_y0 + row) * dst_stride + (dst_x0 + x) * dst_bpp);
-            let mut sum = [0.0f32; 4];
-            for s in 0..n_samp {
-                let c =
-                    read_color_pixel_fast(src_ptr.add(s * src_sample_stride + s_off), src_format);
-                sum[0] += c[0];
-                sum[1] += c[1];
-                sum[2] += c[2];
-                sum[3] += c[3];
-            }
-            write_color_pixel_fast(
-                d_ptr,
-                dst_format,
-                [
-                    sum[0] * inv_n,
-                    sum[1] * inv_n,
-                    sum[2] * inv_n,
-                    sum[3] * inv_n,
-                ],
+            let color = average_color_samples(
+                src_ptr.add(s_off),
+                src_sample_stride,
+                src_format,
+                n_samp,
+                inv_n,
             );
+            write_color_pixel_fast(d_ptr, dst_format, color);
         }
     }
 }

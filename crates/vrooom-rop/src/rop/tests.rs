@@ -1264,6 +1264,80 @@ fn nan_blend_clamp_and_a2b10g10r10_scalar_simd_parity() {
 }
 
 #[test]
+fn float32_resolve_avoids_intermediate_overflow() {
+    let max = f32::MAX;
+    for (format, channels) in [
+        (sys::VK_FORMAT_R32_SFLOAT, 1),
+        (sys::VK_FORMAT_R32G32_SFLOAT, 2),
+        (sys::VK_FORMAT_R32G32B32A32_SFLOAT, 4),
+    ] {
+        for samples in [2, 4] {
+            let mut src = Vec::new();
+            for i in 0..samples {
+                let blue = if i < samples / 2 { max } else { -max };
+                src.extend_from_slice(&[max, -max, blue, 2.0 * i as f32][..channels]);
+            }
+            let bytes = channels * 4;
+            let mut image = [0.0f32; 4];
+            let mut attachment = [0.0f32; 4];
+            let input = ActiveAttachment {
+                ptr: src.as_mut_ptr().cast(),
+                width: 1,
+                height: 1,
+                row_stride: bytes as u32,
+                sample_stride: bytes as u64,
+                samples,
+                format,
+                bpp: bytes as u32,
+                ..ActiveAttachment::default()
+            };
+            let output = ActiveAttachment {
+                ptr: attachment.as_mut_ptr().cast(),
+                samples: 1,
+                sample_stride: 0,
+                ..input
+            };
+            // One pixel per plane, tightly packed with no row padding.
+            unsafe {
+                resolve_image_region_msaa4(
+                    input.ptr,
+                    bytes,
+                    bytes,
+                    samples,
+                    format,
+                    bytes,
+                    0,
+                    0,
+                    image.as_mut_ptr().cast(),
+                    bytes,
+                    format,
+                    bytes,
+                    0,
+                    0,
+                    1,
+                    1,
+                );
+                resolve_color_attachment_msaa4(
+                    &input,
+                    &output,
+                    PixelRect {
+                        min_x: 0,
+                        min_y: 0,
+                        max_x: 1,
+                        max_y: 1,
+                    },
+                    None,
+                    None,
+                );
+            }
+            let expected = [max, -max, 0.0, (samples - 1) as f32];
+            assert_eq!(&image[..channels], &expected[..channels]);
+            assert_eq!(&attachment[..channels], &expected[..channels]);
+        }
+    }
+}
+
+#[test]
 fn msaa2_resolve_image_and_attachment_no_oob() {
     // Exact 2-sample allocations (no plane 2 or 3!) so any hardcoded 4-sample resolve path
     // reads beyond the allocation.
